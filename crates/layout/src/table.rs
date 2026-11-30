@@ -587,9 +587,64 @@ fn table_frame(ctx: &mut Ctx, t: &Table, avail: f32, depth: usize, style: Option
     // A top-level table in an inherited header or footer takes its share of the defining
     // section's width (`Ctx::pct_base`).
     let pct_base = if depth <= 1 { ctx.pct_base.unwrap_or(avail) } else { avail };
+    // The style's borders, overlaid by the table's own side by side.
+    let mut tborders = style.and_then(|s| s.parts.borders).unwrap_or_default();
+    if let Some(own) = t.props.borders {
+        tborders.overlay(&own);
+    }
+    // The first row's outer start (left) or end (right) border as cell `ci` draws it in
+    // `layout_table`: its own, else the row's exceptions (`w:tblPrEx`), the table style's
+    // conditional parts, the table's.
+    let edge_border = |row: &wordcraft_doc::Row, ci: usize, end: bool| -> Option<Border> {
+        let cell = row.cells.get(ci)?;
+        let g = row.first_grid() + row.cells.iter().take(ci).map(|c| c.span()).sum::<usize>();
+        let span = cell.span();
+        let edges = (g == row.first_grid(), g + span >= ncols.saturating_sub(row.grid_after()));
+        let rb = style
+            .map(|st| region_borders(&region_look(st, region_of(t, Some(st), 0, g, span, ncols)).borders, (0, t.rows.len()), edges))
+            .unwrap_or_default();
+        let row_b = row.props.exceptions.as_ref().and_then(|e| e.borders).unwrap_or_default();
+        let cb = cell.props.borders.unwrap_or_default();
+        // A side that isn't at the row's edge (a first row ending before the last grid column,
+        // without `gridAfter`) is drawn with the inside line, as `layout_table` does.
+        match (end, edges) {
+            (true, (_, true)) => cb.right.or(row_b.right).or(rb.right).or(tborders.right),
+            (true, (_, false)) => cb.right.or(row_b.inside_v).or(rb.inside_v).or(tborders.inside_v),
+            (false, (true, _)) => cb.left.or(row_b.left).or(rb.left).or(tborders.left),
+            (false, (false, _)) => cb.left.or(row_b.inside_v).or(rb.inside_v).or(tborders.inside_v),
+        }
+    };
+    let (start_border, end_border) =
+        t.rows.first().map_or((tborders.left, tborders.right), |r| (edge_border(r, 0, false), edge_border(r, r.cells.len().saturating_sub(1), true)));
+    // Half of a visible outer border: the part of it outside the edge it is centred on.
+    let outer_half = |b: Option<Border>| b.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0) / 2.0);
+    let (start_half, end_half) = (outer_half(start_border), outer_half(end_border));
+    let new_borders = ctx.doc.settings.compat_mode >= 15;
     let target = match (t.props.width_pct, t.props.width) {
-        // Word keeps a percentage past 100%; the cap only bounds hostile input.
-        (Some(p), _) if p > 0.0 => Some(pct_base * (p / 100.0).min(MAX_WIDTH_SHARE)),
+        // Word keeps a percentage past 100%; the cap only bounds hostile input. From Word 2013
+        // (compatibility mode 15) the columns are that share of the room left after the halves
+        // of the outer borders standing outside the edges: 50% of 451.3pt with 6pt lines is
+        // 222.65pt. A width in points is the columns' own (measured in Word for Windows, 25% to
+        // 120%, equal and unequal lines).
+        (Some(p), _) if p > 0.0 => {
+            // integ (on #5181, measured in Word to a twentieth of a point by which line of text
+            // still fits a one-cell table): each half border counts in whole twentieths, halves
+            // up, and so does the table's width. Between margins 9921 apart a table of 100% is
+            // 9921 wide without borders, 9915 with borders of 0.25 pt, 9911 with 0.5, 9909 with
+            // 0.625, 9905 with 0.75, 9899 with 1.125, 9895 with 1.25 and 9891 with 1.5 pt; one
+            // of 90% with 0.75 pt borders is 8915 (8914.5 exactly), of 75% 7429, of 33.32% 3300.
+            let twips = |w: f64| (w + 0.5 + 1e-6).floor();
+            let half = |w: f32| twips(f64::from(w) * 20.0);
+            let room = if new_borders {
+                (twips(f64::from(pct_base) * 20.0) - half(start_half) - half(end_half)).max(0.0)
+            } else {
+                twips(f64::from(pct_base) * 20.0)
+            };
+            // The share in whole fiftieths of a percent, as the file has it: half a twentieth
+            // more is then told from just short of it (90% of 9905 is 8914.5, and Word's 8915).
+            let fiftieths = (f64::from(p.min(MAX_WIDTH_SHARE * 100.0)) * 50.0).round();
+            Some((twips(room * fiftieths / 5000.0) / 20.0) as f32)
+        }
         (_, Some(w)) if w > 0.0 => Some(w),
         _ => None,
     };
@@ -668,17 +723,15 @@ fn table_frame(ctx: &mut Ctx, t: &Table, avail: f32, depth: usize, style: Option
     // Word 2013 and later (compatibility mode 15) put the table's border at the margin (plus its
     // indent); earlier modes line the first cell's text up with it instead.
     let indent = t.props.indent.unwrap_or(0.0);
-    let first_cell = t.rows.first().and_then(|r| r.cells.first());
     // A right-to-left table (`w:bidiVisual`) mirrors: its first column stands at the right, its
     // start alignment and indent are measured from the right margin, and each cell's start
     // (left) margin and border are on its right.
     let rtl = t.props.bidi_visual;
     // How far in from the start margin the table's edge sits when it is start-aligned.
-    let start_offset = if ctx.doc.settings.compat_mode >= 15 {
+    let start_offset = if new_borders {
         // The border is centred on the edge, so half of it sits outside: Word moves the table in
         // by that half.
-        let border = first_cell.and_then(|c| c.props.borders.and_then(|b| b.left)).or(tborders.left);
-        indent + border.filter(Border::is_visible).map_or(0.0, |b| b.width.clamp(0.0, 12.0) / 2.0)
+        indent + start_half
     } else {
         indent - first_cell_left_margin_in(t, margins_def)
     };
@@ -690,10 +743,19 @@ fn table_frame(ctx: &mut Ctx, t: &Table, avail: f32, depth: usize, style: Option
         acc = room;
         total = room;
     }
+
+    // Likewise at the right margin: Word 2013+ puts an end-aligned table's end border's outer edge
+    // on it (measured in Word for Windows, tables of a percentage or a width in points). A
+    // right-to-left table aligned to the end (the left margin) keeps its edge on the margin
+    // whatever its borders (measured too).
+    let end_offset = if new_borders { end_half } else { 0.0 };
     let x = match (t.props.align, rtl) {
+        // Word 2013+ centres a left-to-right table's outer edges, its borders' outer halves included
+        // (measured in Word for Windows, a percentage or a width in points, unequal lines).
+        (Some(Align::Center), false) if new_borders => (avail - total + start_half - end_half) / 2.0,
         (Some(Align::Center), _) => (avail - total) / 2.0,
         // End alignment: the right margin, or the left one in a right-to-left table.
-        (Some(Align::Right), false) => avail - total,
+        (Some(Align::Right), false) => avail - total - end_offset,
         (Some(Align::Right), true) => 0.0,
         (_, true) => avail - total - start_offset,
         (_, false) => start_offset,

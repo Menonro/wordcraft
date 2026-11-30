@@ -162,7 +162,13 @@ impl ResizeTarget {
             // difference, so the other borders stay.
             Edge::Column(0) => {
                 let Some(first) = w.first_mut() else { return Plan::default() };
-                let d = dx.clamp(*first - MAX_LEN, (*first - MIN_COL).max(*first - MAX_LEN));
+                // A first column already narrower than `MIN_COL` (or wider than `MAX_LEN`) is
+                // not forced to it: it only widens (or narrows).
+                let d = dx.clamp((*first - MAX_LEN).min(0.0), (*first - MIN_COL).max(0.0));
+                // An edge left where it was changes nothing, as a border does (below).
+                if d == 0.0 {
+                    return Plan::default();
+                }
                 *first -= d;
                 Plan { widths: Some(w), indent_by: Some(d), ..Plan::default() }
             }
@@ -179,7 +185,7 @@ impl ResizeTarget {
                     })
                     .collect();
                 let d = rows.iter().filter_map(|(_, w, i)| share_out(&mut w.clone(), *i, dx, share)).min_by(|a, b| a.abs().total_cmp(&b.abs()));
-                let Some(d) = d else { return Plan::default() };
+                let Some(d) = d.filter(|d| d.abs() > 0.0) else { return Plan::default() };
                 let cells = rows
                     .into_iter()
                     .map(|(r, mut w, i)| {
@@ -190,8 +196,9 @@ impl ResizeTarget {
                 Plan { cells, ..Plan::default() }
             }
             Edge::Column(line) => match line.checked_sub(1).and_then(|i| share_out(&mut w, i, dx, share)) {
-                Some(_) => Plan { widths: Some(w), ..Plan::default() },
-                None => Plan::default(),
+                // A border left where it was changes nothing: the table keeps the width it had.
+                Some(d) if d.abs() > 0.0 => Plan { widths: Some(w), ..Plan::default() },
+                _ => Plan::default(),
             },
             Edge::Row(row) => {
                 let Some(r) = self.rows.iter().find(|r| r.row == row) else { return Plan::default() };
@@ -714,7 +721,9 @@ fn regrid(t: &mut Table, cols: &[f32], rows: &[(usize, Vec<f32>)]) -> Result<(),
             cell.props.span = span;
         }
     }
-    t.props.width = None;
+    // The new total becomes the table's own width, as in Word: the table keeps it, past the
+    // margin when the columns were widened (see `set_widths`).
+    t.props.width = Some(t.grid_total());
     t.props.width_pct = None;
     super::table::sync_cell_widths(t);
     Ok(())
@@ -725,12 +734,13 @@ fn drawn_left(l: &DocLayout, page: usize, target: &ResizeTarget) -> Option<f32> 
     cell_boxes(l, page).iter().filter(|b| b.story == target.story && b.table == target.table).map(|b| b.rect.x).min_by(f32::total_cmp)
 }
 
-/// Make `widths` (one per grid column) the table's column widths, as drawn: no preferred table
-/// width scales them again.
+/// Make `widths` (one per grid column) the table's column widths, as drawn. Their total becomes
+/// the table's own width, as Word records it after a column is resized (a table widened past the
+/// margin keeps its width there rather than being fitted back into the text column).
 pub(crate) fn set_widths(t: &mut Table, widths: Vec<f32>) {
     if widths.len() == t.cols() {
         t.grid = widths;
-        t.props.width = None;
+        t.props.width = Some(t.grid_total());
         t.props.width_pct = None;
         super::table::sync_cell_widths(t);
     }

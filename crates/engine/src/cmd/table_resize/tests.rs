@@ -43,6 +43,32 @@ fn a_column_border_drag_trades_width_with_the_neighbour() {
     assert_eq!(first_table(&s), start, "one undo step");
 }
 
+/// A column border let go where it was picked up leaves the table as it was: no width of its
+/// own is recorded, so it still fits the room it has.
+#[test]
+fn a_column_border_let_go_where_it_was_changes_nothing() {
+    let mut s = table_session(2, 3);
+    let start = first_table(&s);
+    let a = cell_rect(&mut s, 0, 0);
+    let y = a.y + a.h / 2.0;
+    s.run("table.resizeDrag", &json!({"page": 0, "x": a.right(), "y": y, "toX": a.right(), "toY": y})).unwrap();
+    assert_eq!(first_table(&s), start);
+    // The table's left edge, and a border of a selected cell, likewise (#6606 review).
+    s.run("table.resizeDrag", &json!({"page": 0, "x": a.x - 1.0, "y": y, "toX": a.x - 1.0, "toY": y})).unwrap();
+    assert_eq!(first_table(&s), start, "the left edge");
+    s.run("caret.set", &json!({"page": 0, "x": a.x + a.w / 2.0, "y": y})).unwrap();
+    s.run("table.selectCell", &json!({})).unwrap();
+    assert!(s.cell_range().is_some());
+    s.run("table.resizeDrag", &json!({"page": 0, "x": a.right(), "y": y, "toX": a.right(), "toY": y})).unwrap();
+    assert_eq!(first_table(&s), start, "a selected cell's border");
+    // Nor a left edge whose first column is already narrower than `MIN_COL`.
+    let l = s.layout();
+    let mut t = resize_target(&l, &s.doc, 0, a.x - 1.0, y, REACH).unwrap();
+    t.cols[1] = t.cols[0] + 3.0;
+    let plan = t.plan(0.0, 0.0, Share::Neighbour);
+    assert!(plan.widths.is_none() && plan.indent_by.is_none(), "a 3 pt first column");
+}
+
 /// With Shift only the left column changes and the table grows; the right edge does the same.
 #[test]
 fn shift_and_the_right_edge_change_the_table_width() {

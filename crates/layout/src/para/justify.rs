@@ -32,13 +32,14 @@ pub(super) fn leading_blank(c: &Cluster) -> bool {
 
 /// Take `-slack` (an overflow) out of the line's inner spaces from `from` on (after the line's last
 /// left/default tab), in proportion to their widths and never more than [`MAX_SPACE_SHRINK`] of them.
-/// Trailing spaces hang and are left alone.
+/// Trailing spaces hang and are left alone, and so are the spaces before the line's first character.
 ///
 /// `c0` is the first cluster on the line, and `from` is where space shrinking begins (the cluster
 /// following the line's last tab, or `c0` when there are no tabs on the line). `c1` is the end of
 /// the line's cluster range.
 pub(super) fn shrink_line_spaces(pl: &ParaLayout, xs: &mut [f32], (c0, from): (usize, usize), c1: usize, content_end: f32, slack: f32) {
-    let from = from.max(c0);
+    let text_from = (c0..c1).find(|k| !pl.clusters.get(*k).is_some_and(leading_blank)).unwrap_or(c1);
+    let from = from.max(c0).max(text_from);
     let spaces: Vec<(usize, f32)> = (from..c1)
         .filter_map(|k| {
             let c = pl.clusters.get(k).filter(|c| c.kind == ClKind::Space)?;

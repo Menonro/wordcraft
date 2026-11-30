@@ -122,13 +122,16 @@ struct Scan {
     hyphen_w: f32,
     /// The text after a pending decimal tab looked at so far for its '.'.
     decimal: Option<DecimalScan>,
-    /// The width of the spaces so far on this line, after its last tab.
+    /// The width of the spaces so far on this line, after its last tab, those before its first
+    /// character apart: they keep their width, so they give no room to shrink into.
     space_w: f32,
     /// Whether spaces after the last tab so far may shrink (true initially and after left/default
     /// tabs; false after right, center, or decimal tabs whose anchors use unshrunk widths).
     shrink_tab: bool,
     /// Tab cluster indices on this line whose alignment is not `TabAlign::Left`.
     non_left_tabs: Vec<usize>,
+    /// No character has come on this line yet.
+    leading: bool,
     /// The first word doesn't fit a span narrowed by a floating object: it moves on whole.
     skip: bool,
 }
@@ -339,6 +342,7 @@ impl<'e> Breaker<'e> {
             space_w: 0.0,
             shrink_tab: true,
             non_left_tabs: Vec::new(),
+            leading: true,
             skip: false,
         }
     }
@@ -895,8 +899,10 @@ impl Scan {
     /// A tab: its stop, and the room to it. True when the line ends before it.
     fn tab(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) -> bool {
         let j = self.j;
-        // Only the spaces after a line's last tab shrink (measured in Word for Mac).
+        // Only the spaces after a line's last tab shrink (measured in Word for Mac). A tab is a
+        // character for the spaces before the line's first one (`leading_blank`).
         self.space_w = 0.0;
+        self.leading = false;
         // The tab before this one is finished here; it is the line's last again if this one
         // goes on to the next line.
         if self.pending_tab.is_some() {
@@ -1044,7 +1050,9 @@ impl Scan {
         }
         self.xs.push(self.x);
         self.x += c.adv;
-        if c.kind == ClKind::Space {
+        if !leading_blank(c) {
+            self.leading = false;
+        } else if c.kind == ClKind::Space && !self.leading {
             self.space_w += c.adv;
         }
         self.shift_pending_tab(pl);

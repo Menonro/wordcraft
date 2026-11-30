@@ -375,6 +375,7 @@ mod label_spacing_tests {
             fit_objects: false,
             fitted: &[],
             joined: false,
+            format_from: None,
         };
         let mut p = Paragraph::with_text(if wrap { "Alpha probe synthetic business text repeated" } else { "Alpha probe" }, Default::default());
         p.props.line_spacing = Some(spacing);
@@ -521,6 +522,7 @@ mod tests {
             fit_objects: false,
             fitted: &[],
             joined: false,
+            format_from: None,
         };
         let mut p = Paragraph::with_text("n n n n\tWordWithoutSpaces", chr);
         p.props = ParaProps {

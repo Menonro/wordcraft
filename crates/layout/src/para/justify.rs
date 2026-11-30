@@ -51,8 +51,8 @@ pub(super) fn leading_blank(c: &Cluster) -> bool {
 /// following the line's last tab, or `c0` when there are no tabs on the line). `c1` is the end of
 /// the line's cluster range.
 pub(super) fn shrink_line_spaces(pl: &ParaLayout, xs: &mut [f32], (c0, from): (usize, usize), c1: usize, content_end: f32, slack: f32) {
-    let text_from = (c0..c1).find(|k| !pl.clusters.get(*k).is_some_and(leading_blank)).unwrap_or(c1);
-    let from = from.max(c0).max(text_from);
+    let from = from.max(c0);
+    let from = (from..c1).find(|k| !pl.clusters.get(*k).is_some_and(leading_blank)).unwrap_or(c1);
     let spaces: Vec<(usize, f32)> = (from..c1)
         .filter_map(|k| {
             let c = pl.clusters.get(k).filter(|c| c.kind == ClKind::Space)?;

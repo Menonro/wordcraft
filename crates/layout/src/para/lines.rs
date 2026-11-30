@@ -911,10 +911,11 @@ impl Scan {
     /// A tab: its stop, and the room to it. True when the line ends before it.
     fn tab(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) -> bool {
         let j = self.j;
-        // Only the spaces after a line's last tab shrink (measured in Word for Mac). A tab is a
-        // character for the spaces before the line's first one (`leading_blank`).
+        // Only the spaces after a line's last tab shrink (measured in Word for Mac), and not those
+        // right after it: like the spaces before a line's first character they keep their width
+        // and give no room (measured in Word for Windows, lab/tab-space).
         self.space_w = 0.0;
-        self.leading = false;
+        self.leading = true;
         // The tab before this one is finished here; it is the line's last again if this one
         // goes on to the next line.
         if self.pending_tab.is_some() {
@@ -984,7 +985,12 @@ impl Scan {
     /// decimal tab).
     fn place_tab(&mut self, pl: &mut ParaLayout, stop: TabStop) {
         let j = self.j;
-        self.shrink_tab = stop.align == TabAlign::Left;
+        // integ (#5887 with #6620): text after a centre tab that is kept within the line has no
+        // anchor to keep once it overruns (it is held at the line's edge, the tab without room),
+        // and its spaces shrink like those after a left tab (Word: a justified line "8.2.<tab>..."
+        // past a centre stop beyond the right indent fits its last word with spaces of 2.23-2.29
+        // pt for 2.5 pt).
+        self.shrink_tab = stop.align == TabAlign::Left || (stop.align == TabAlign::Center && self.tab_limit.is_finite());
         if !self.shrink_tab {
             self.non_left_tabs.push(j);
         }

@@ -9262,7 +9262,9 @@ fn justified_line_with_non_left_tab_preserves_anchor_and_does_not_shrink() {
     let w_pre = pl_prefix.x_of(0, prefix.len()).unwrap();
     let room = (0.25 * 12.0 * sw).min(0.355 * (sw + w_i));
     let fit_edge = w_pre + w_i - (room - 0.1);
-    for align in [TabAlign::Right, TabAlign::Center, TabAlign::Decimal] {
+    // integ (#6620): not a centre tab, whose text is kept within the line and shrinks its spaces once
+    // it overruns (Word, see `Scan::place_tab`).
+    for align in [TabAlign::Right, TabAlign::Decimal] {
         let pl_fit = first_pl(&para(&fit_text, full - fit_edge, vec![TabStop { pos: 3.0, align, leader: Default::default() }]));
         assert_eq!(pl_fit.lines.len(), 2, "{align:?} tab must not use fit-time space shrinking to accept 'i'");
     }

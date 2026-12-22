@@ -7049,7 +7049,9 @@ fn growing_a_split_part_stretches_only_its_own_cells() {
         height: 40.0,
         items: vec![fill(own), fill(inner), rule(5.4, 194.6), cell(inner, vec![1, 0, 0, 0]), rule(0.0, 200.0), cell(own, vec![1])],
         bottom: 0.0,
-        cells: vec![CellPart { top: 0.0, items: 0..6, end: Some(40.0), align: None }],
+        cells: vec![CellPart { top: 0.0, items: 0..6, end: Some(40.0), align: None, page_top: None }],
+        inner: Vec::new(),
+        least: None,
     };
     grow_to_floor(&mut row, 500.0);
     let ends: Vec<f32> = row
@@ -7069,7 +7071,16 @@ fn growing_a_split_part_stretches_only_its_own_cells() {
 #[test]
 fn grow_to_floor_leaves_the_part_alone_for_a_nan_floor_or_room() {
     use crate::table::{RowLayout, grow_to_floor};
-    let part = |floor: f32| RowLayout { edge: 0.0, floor, height: 40.0, items: Vec::new(), bottom: 0.0, cells: Vec::new() };
+    let part = |floor: f32| RowLayout {
+        edge: 0.0,
+        floor,
+        height: 40.0,
+        items: Vec::new(),
+        bottom: 0.0,
+        cells: Vec::new(),
+        inner: Vec::new(),
+        least: None,
+    };
     for (floor, room) in [(f32::NAN, 500.0), (100.0, f32::NAN), (f32::NAN, f32::NAN), (f32::INFINITY, 500.0)] {
         let mut row = part(floor);
         grow_to_floor(&mut row, room);
